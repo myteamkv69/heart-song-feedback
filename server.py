@@ -7,7 +7,7 @@ Environment:
   PORT            port to listen on (Render sets this)
   DATA_DIR        where tracking files are stored (use a persistent disk mount to keep data across restarts)
   STATS_PASSWORD  password for /stats and /api/stats (HTTP basic auth, user "ken"). If unset, stats are disabled.
-  JOIN_URL        where the Join 3Up Pro button goes (default: teambuild2027 3Up Pro link)
+  JOIN_URL        where the Join 3Up Pro button goes. 
   SHARE_POST_URL  optional: Ken's Facebook post URL for the share buttons (default: this page's own link)
 """
 import base64, hmac, json, os, secrets, sys
@@ -22,11 +22,11 @@ os.makedirs(DATA, exist_ok=True)
 EVENTS = os.path.join(DATA, "events.jsonl")
 COMMENTS = os.path.join(DATA, "comments.jsonl")
 TYPES = {"visit", "play", "share", "join_click"}
-DEFAULT_JOIN = "https://3uppro.com/r.php?ref=teambuild2027"
 
 def join_url():
     u = (os.environ.get("JOIN_URL") or "").strip()
-    return u if u.startswith("https://") or u.startswith("http://") else DEFAULT_JOIN
+    # No fallback link: until the new Heart Song rotator URL is set in JOIN_URL, the join section stays hidden.
+    return u if u.startswith("https://") or u.startswith("http://") else ""
 
 def now():
     return datetime.now().astimezone().isoformat(timespec="seconds")
@@ -170,6 +170,8 @@ class H(SimpleHTTPRequestHandler):
             return self.send_bytes(200, stats_page(), "text/html; charset=utf-8", {"Cache-Control": "no-store"})
         if p == "/join":
             # Count the click server-side, then send the visitor on to the 3Up Pro link.
+            if not join_url():
+                return self.send_bytes(302, b"", "text/plain", {"Location": "/", "Cache-Control": "no-store"})
             append(EVENTS, {"at": now(), "type": "join_click", "vid": "", "ref": (self.headers.get("Referer") or "")[:300], "href": join_url(), "via": "redirect"})
             return self.send_bytes(302, b"", "text/plain", {"Location": join_url(), "Cache-Control": "no-store"})
         if p == "/config.js":
@@ -193,9 +195,6 @@ class H(SimpleHTTPRequestHandler):
             t = d.get("type")
             if t not in TYPES:
                 return self.send_json(400, {"error": "Unknown event"})
-            if t == "join_click":
-                # counted by /join on the server; ignore the browser's duplicate beacon
-                return self.send_json(200, {"ok": True})
             rec = {"at": now(), "type": t, "vid": str(d.get("vid", ""))[:64], "ref": str(d.get("ref", ""))[:300]}
             for k in ("method", "song", "href"):
                 if k in d:
